@@ -1,0 +1,428 @@
+AWS EKS ML Deployment Guide (Generic with Placeholders)
+
+==================================================
+0) Set Variables (Replace these values)
+==================================================
+ACCOUNT_ID=<YOUR_AWS_ACCOUNT_ID>        # e.g., 286123792244
+REGION=<YOUR_REGION>                    # e.g., us-east-1
+REPO=<YOUR_ECR_REPO_NAME>               # e.g., ecreks
+CLUSTER=<YOUR_CLUSTER_NAME>             # e.g., ml-cluster
+APP_NAME=<YOUR_APP_NAME>                # e.g., ml-end-to-end
+SVC_NAME=<YOUR_SERVICE_NAME>            # e.g., ml-end-to-end-service
+IMAGE=$ACCOUNT_ID.dkr.ecr.$REGION.amazonaws.com/$REPO:latest
+
+==================================================
+1) Install Tools & Configure AWS
+==================================================
+brew install awscli kubectl eksctl docker
+aws configure   # Enter: Access key, Secret key, Region (e.g., us-east-1), output=json
+
+==================================================
+2) Create or Verify ECR Repository
+==================================================
+aws ecr describe-repositories --repository-names $REPO --region $REGION \
+|| aws ecr create-repository --repository-name $REPO --region $REGION
+
+aws ecr get-login-password --region $REGION \
+| docker login --username AWS --password-stdin $ACCOUNT_ID.dkr.ecr.$REGION.amazonaws.com
+
+==================================================
+3) Build, Tag & Push Docker Image
+==================================================
+docker build -t $APP_NAME .
+docker tag $APP_NAME:latest $IMAGE
+docker push $IMAGE
+
+==================================================
+4) Create EKS Cluster
+==================================================
+eksctl create cluster \
+  --name $CLUSTER \
+  --region $REGION \
+  --nodegroup-name ml-nodes \
+  --node-type t3.medium \
+  --nodes 2
+
+==================================================
+5) Connect kubectl to Cluster
+==================================================
+aws eks update-kubeconfig --region $REGION --name $CLUSTER
+kubectl get nodes
+
+==================================================
+6) Deploy Kubernetes Manifests
+==================================================
+--- deployment.yaml ---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: <YOUR_APP_NAME>
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: <YOUR_APP_NAME>
+  template:
+    metadata:
+      labels:
+        app: <YOUR_APP_NAME>
+    spec:
+      containers:
+      - name: <YOUR_APP_NAME>
+        image: <YOUR_AWS_ACCOUNT_ID>.dkr.ecr.<YOUR_REGION>.amazonaws.com/<YOUR_ECR_REPO_NAME>:latest
+        ports:
+        - containerPort: 8080
+
+--- service.yaml ---
+apiVersion: v1
+kind: Service
+metadata:
+  name: <YOUR_SERVICE_NAME>
+spec:
+  type: LoadBalancer
+  selector:
+    app: <YOUR_APP_NAME>
+  ports:
+  - protocol: TCP
+    port: 80
+    targetPort: 8080
+
+Apply:
+kubectl apply -f deployment.yaml
+kubectl apply -f service.yaml
+
+==================================================
+7) Get External IP & Test
+==================================================
+kubectl get svc <YOUR_SERVICE_NAME>
+http://<EXTERNAL-IP>/predictdata
+
+==================================================
+8) Scale & Monitor
+==================================================
+kubectl scale deployment <YOUR_APP_NAME> --replicas=5
+kubectl logs -l app=<YOUR_APP_NAME> --tail=100
+
+==================================================
+9) Release New Version
+==================================================
+Option A: With new tag
+NEW_TAG=v2
+docker build -t $APP_NAME:$NEW_TAG .
+docker tag $APP_NAME:$NEW_TAG $ACCOUNT_ID.dkr.ecr.$REGION.amazonaws.com/$REPO:$NEW_TAG
+docker push $ACCOUNT_ID.dkr.ecr.$REGION.amazonaws.com/$REPO:$NEW_TAG
+kubectl set image deployment/$APP_NAME $APP_NAME=$ACCOUNT_ID.dkr.ecr.$REGION.amazonaws.com/$REPO:$NEW_TAG
+kubectl rollout status deployment/$APP_NAME
+
+Option B: Reuse latest
+docker build -t $APP_NAME .
+docker tag $APP_NAME:latest $IMAGE
+docker push $IMAGE
+kubectl rollout restart deployment/$APP_NAME
+kubectl rollout status deployment/$APP_NAME
+
+==================================================
+10) Cleanup
+==================================================
+kubectl delete -f service.yaml
+kubectl delete -f deployment.yaml
+eksctl delete cluster --name $CLUSTER --region $REGION
+
+
+
+
+WHOLE ALLL STEPS:
+
+
+Alright—here’s the **complete, start-to-finish, copy-paste-ready** guide for **your exact project** with **your real values** (no placeholders). I’m including **every command**, from AWS login to ECR, image build/push, EKS cluster, deploy, verify, restart, debug, and cleanup.
+
+---
+
+# 0) Prereqs (install & sign in)
+
+```bash
+# macOS tools
+brew install awscli kubectl eksctl docker
+
+# Make sure Docker Desktop is running before you build images
+open -a "Docker.app"
+
+# Sign in to AWS CLI (enter your keys & region)
+aws configure
+# Default region name: us-east-1
+# Default output format: json
+```
+
+---
+
+# 1) Variables (fixed for your setup)
+
+```bash
+export ACCOUNT_ID=286123792244
+export REGION=us-east-1
+export REPO=ecreks
+export CLUSTER=ml-cluster
+export APP_NAME=ml-end-to-end
+export SVC_NAME=ml-end-to-end-service
+export IMAGE=$ACCOUNT_ID.dkr.ecr.$REGION.amazonaws.com/$REPO:latest
+```
+
+---
+
+# 2) ECR: repo create (if needed) + login
+
+```bash
+# Create repo if it doesn't exist
+aws ecr describe-repositories --repository-names $REPO --region $REGION \
+  || aws ecr create-repository --repository-name $REPO --region $REGION
+
+# Login Docker to ECR
+aws ecr get-login-password --region $REGION \
+| docker login --username AWS --password-stdin $ACCOUNT_ID.dkr.ecr.$REGION.amazonaws.com
+```
+
+---
+
+# 3) Build & Push Docker image (multi-arch for Mac)
+
+```bash
+# Enable buildx (first time only)
+docker buildx create --use
+
+# Build multi-arch (amd64 + arm64) and push to ECR
+docker buildx build --platform linux/amd64,linux/arm64 \
+  -t $IMAGE \
+  . --push
+```
+
+> If you ever want x86-only instead:
+>
+> ```bash
+> export DOCKER_DEFAULT_PLATFORM=linux/amd64
+> docker build -t $APP_NAME .
+> docker tag $APP_NAME:latest $IMAGE
+> docker push $IMAGE
+> ```
+
+---
+
+# 4) Create EKS cluster (once)
+
+```bash
+eksctl create cluster \
+  --name $CLUSTER \
+  --region $REGION \
+  --nodegroup-name ml-nodes \
+  --node-type t3.medium \
+  --nodes 2
+```
+
+---
+
+# 5) Connect kubectl to the cluster
+
+```bash
+aws eks update-kubeconfig --region $REGION --name $CLUSTER
+kubectl get nodes
+```
+
+You should see 2 nodes in **Ready** state.
+
+---
+
+# 6) Kubernetes manifests (exact content)
+
+Create/verify these files in your project root.
+
+## deployment.yaml
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ml-end-to-end
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: ml-end-to-end
+  template:
+    metadata:
+      labels:
+        app: ml-end-to-end
+    spec:
+      containers:
+      - name: ml-end-to-end
+        image: 286123792244.dkr.ecr.us-east-1.amazonaws.com/ecreks:latest
+        ports:
+        - containerPort: 8080
+```
+
+## service.yaml
+
+```yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: ml-end-to-end-service
+spec:
+  type: LoadBalancer
+  selector:
+    app: ml-end-to-end
+  ports:
+  - protocol: TCP
+    port: 80
+    targetPort: 8080
+```
+
+Apply:
+
+```bash
+kubectl apply -f deployment.yaml
+kubectl apply -f service.yaml
+```
+
+---
+
+# 7) Verify everything
+
+```bash
+# Nodes
+kubectl get nodes
+
+# App rollout & pods
+kubectl get deployments
+kubectl rollout status deployment/ml-end-to-end
+kubectl get pods -o wide
+
+# Service & public endpoint
+kubectl get svc ml-end-to-end-service
+kubectl describe svc ml-end-to-end-service
+
+# Endpoints registered?
+kubectl get endpoints ml-end-to-end-service
+```
+
+When the service shows an **EXTERNAL-IP** (ELB DNS), test in browser:
+
+```
+http://<EXTERNAL-IP>/predictdata
+```
+
+(Your ELB looked like:
+`http://aeb1125860bcf4365a52e7d97a49997f-1443243026.us-east-1.elb.amazonaws.com/predictdata`)
+
+---
+
+# 8) Pod management (delete/restart)
+
+```bash
+# Delete ONE pod (Kubernetes will recreate it)
+kubectl delete pod <POD_NAME>
+
+# Delete ALL pods of the app (by label)
+kubectl delete pods -l app=ml-end-to-end
+
+# Preferred: restart deployment after pushing a new image
+kubectl rollout restart deployment/ml-end-to-end
+kubectl rollout status deployment/ml-end-to-end
+
+# Hard reset (wipe and re-apply)
+kubectl delete deployment ml-end-to-end
+kubectl apply -f deployment.yaml
+```
+
+---
+
+# 9) If something fails — quick debug
+
+```bash
+# See detailed events & reasons (image pull errors, etc.)
+kubectl describe pod <POD_NAME>
+
+# App logs
+kubectl logs <POD_NAME> --tail=200
+
+# Cluster-wide recent events
+kubectl get events --sort-by='.lastTimestamp'
+
+# Shell into a pod and test the app locally
+kubectl exec -it $(kubectl get pod -l app=ml-end-to-end -o jsonpath='{.items[0].metadata.name}') -- sh
+# inside the pod:
+# curl -i http://localhost:8080/predictdata
+```
+
+---
+
+# 10) ARM vs x86 note (why it broke earlier)
+
+* You built the image on a Mac (ARM64).
+* EKS worker nodes are x86\_64.
+* If the image does **not** include an x86\_64 variant, pull fails with:
+  `no match for platform in manifest`.
+
+**Fix (you used this already):**
+
+```bash
+docker buildx build --platform linux/amd64,linux/arm64 \
+  -t $IMAGE \
+  . --push
+```
+
+This publishes a multi-arch manifest so **both** ARM and x86 nodes can pull the correct image.
+
+---
+
+# 11) Deep scrutiny / useful AWS & EKS commands
+
+```bash
+# Cluster & nodegroups
+eksctl get cluster --region $REGION
+eksctl get nodegroup --cluster $CLUSTER --region $REGION
+
+# K8s overview
+kubectl cluster-info
+kubectl get all
+kubectl get pods -A
+
+# Workloads & service details
+kubectl describe deployment ml-end-to-end
+kubectl describe svc ml-end-to-end-service
+kubectl get endpoints ml-end-to-end-service
+
+# Logs & into-pod
+kubectl logs -l app=ml-end-to-end --tail=200
+kubectl logs -f <POD_NAME>
+kubectl exec -it <POD_NAME> -- sh
+
+# Scaling
+kubectl scale deployment ml-end-to-end --replicas=5
+kubectl autoscale deployment ml-end-to-end --cpu-percent=70 --min=2 --max=10
+
+# ECR & EKS (AWS-side)
+aws ecr list-images --repository-name $REPO --region $REGION
+aws eks describe-cluster --name $CLUSTER --region $REGION
+aws eks describe-nodegroup --cluster-name $CLUSTER --nodegroup-name ml-nodes --region $REGION --query "nodegroup.nodeRole"
+```
+
+*(Your node role already has ECR read permissions. If ever missing, attach `AmazonEC2ContainerRegistryReadOnly` to the nodegroup role.)*
+
+---
+
+# 12) Cleanup (when you’re done)
+
+```bash
+kubectl delete -f service.yaml
+kubectl delete -f deployment.yaml
+eksctl delete cluster --name $CLUSTER --region $REGION
+```
+
+
+#to apply HPA
+kubectl apply -f hpa.yaml
+
+#for status check 
+kubectl get hpa
+kubectl describe hpa ml-end-to-end-hpa
+
+

@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: ml-end-to-end-service
+spec:
+  type: LoadBalancer
+  selector:
+    app: ml-end-to-end
+  ports:
+  - protocol: TCP
+    port: 80
+    targetPort: 8080

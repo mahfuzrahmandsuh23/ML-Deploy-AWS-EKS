@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ml-end-to-end
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: ml-end-to-end
+  template:
+    metadata:
+      labels:
+        app: ml-end-to-end
+    spec:
+      containers:
+      - name: ml-end-to-end
+        image: 286123792244.dkr.ecr.us-east-1.amazonaws.com/ecreks:latest
+        ports:
+        - containerPort: 8080
